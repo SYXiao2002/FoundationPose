@@ -225,7 +225,7 @@ def test_failed_inference_and_failed_archive_have_distinct_states(store, request
         recorded.infer({**request_data, 'request_id': 'r3'})
 
 
-def test_batch_inference_archives_each_instance_with_its_pose_and_score_preview(store, request_data, tmp_path):
+def test_batch_inference_archives_highest_and_top_ten_score_previews(store, request_data):
     batch = {"type": "batch_register", "version": 1, "request_id": "batch-history",
              "observation_id": request_data["observation_id"], "object_id": request_data["object_id"],
              "model_sha256": request_data["model_sha256"], "rgb": request_data["rgb"],
@@ -244,14 +244,17 @@ def test_batch_inference_archives_each_instance_with_its_pose_and_score_preview(
         def infer_batch(self, value, debug_dir):
             results = []
             for index, instance in enumerate(value["instances"]):
-                preview = tmp_path / f"candidate-{index}.png"
-                Image.new("RGB", (640, 100), color=(index, 24, 32)).save(preview)
                 pose = np.eye(4)
                 pose[0, 3] = index * .1
+                preview_path = Path(debug_dir) / f"instance-{index}" / "vis_score.png"
+                preview_path.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (648, 1045), color=(16 + index, 24, 32)).save(preview_path)
                 results.append({"instance_id": instance["instance_id"], "status": "ok",
                                 "pose_camera_object": pose.tolist(), "score": .4 + index * .1,
+                                "within_group": .8 + index * .01,
+                                "between_group": 12. + index,
                                 "screening": {"status": "pass_screening", "metrics": {"overlap_pixels": 4}},
-                                "_history_score_preview_path": str(preview)})
+                                "_history_score_preview_path": str(preview_path)})
             return {"type": "batch_result", "request_id": value["request_id"],
                     "observation_id": value["observation_id"], "algorithm": "wapr",
                     "results": results, "timings": {"registration_ms": 20.}}
@@ -261,6 +264,7 @@ def test_batch_inference_archives_each_instance_with_its_pose_and_score_preview(
     assert result["instance_count"] == 2
     assert all(item["archive_status"] == "complete" for item in result["results"])
     assert all("_history_score_preview_path" not in item for item in result["results"])
+    assert all(item["score_preview_available"] is True for item in result["results"])
 
     records = store.list_records(limit=10)["records"]
     assert len(records) == 2
@@ -272,11 +276,30 @@ def test_batch_inference_archives_each_instance_with_its_pose_and_score_preview(
         archived = json.loads(store.artifact(record, "result.json").read_text())
         assert archived["score_type"] == "wapr_score_6d"
         assert archived["score"] == pytest.approx(.4 + index * .1)
-        assert store.artifact(record, "vis_score.png").is_file()
+        assert archived["within_group"] == pytest.approx(.8 + index * .01)
+        assert archived["between_group"] == pytest.approx(12. + index)
+        assert archived["score_preview_available"] is True
+        assert record["preview_status"] == "complete"
+        with Image.open(store.artifact(record, "vis_score.png")) as image:
+            assert image.size == (648, 1045)
         view = HistoryViewer(store, record).info()
         assert len(view["instances"]) == 1
         assert view["instances"][0]["label"] == instance_id
         assert view["instances"][0]["pose"][0][3] == pytest.approx(index * .1)
+
+    async def check_score_routes():
+        async with TestClient(TestServer(create_app(store))) as client:
+            for record in by_instance.values():
+                root = f"/6d_pose_history/api/records/{record['history_id']}"
+                top1 = await client.get(root + "/preview/score")
+                top10 = await client.get(root + "/preview/score-top10")
+                assert top1.status == top10.status == 200
+                with Image.open(BytesIO(await top1.read())) as image:
+                    assert image.size == (648, 100)
+                with Image.open(BytesIO(await top10.read())) as image:
+                    assert image.size == (648, 1045)
+
+    asyncio.run(check_score_routes())
 
 
 def test_http_filters_assets_detail_and_artifact_bounds(store, request_data):

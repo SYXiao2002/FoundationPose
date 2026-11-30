@@ -170,6 +170,8 @@ class RecordingRuntime:
                             "algorithm": algorithm, "score_type": "wapr_score_6d",
                             "T_camera_object": item["pose_camera_object"],
                             "score": item["score"], "screening": screening,
+                            "within_group": item["within_group"],
+                            "between_group": item["between_group"],
                             "score_preview_available": score_preview_available,
                         }
                     else:
