@@ -73,8 +73,8 @@ def validate_batch_request(request, model_id, model_sha256):
             or not np.allclose(K[2], [0, 0, 1]) or abs(K[1, 0]) > 1e-8):
         raise ValueError("invalid camera intrinsics")
     instances = request.get("instances")
-    if not isinstance(instances, list) or len(instances) < 2:
-        raise ValueError("batch_register requires at least 2 instances")
+    if not isinstance(instances, list) or len(instances) < 1:
+        raise ValueError("batch_register requires at least 1 instance")
     if len(instances) > 64:
         raise ValueError("batch_register supports at most 64 instances")
     seen_ids = set()

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import weakref
 from pose_service.runtime import FoundationRuntimeRegistry
-from pose_service.protocol import validate_request
+from pose_service.protocol import validate_batch_request, validate_request
 from pose_service.server import parse_algorithms, parse_model_specs
 from pose_service.screening import screen
 
@@ -38,6 +38,20 @@ def test_validate_request_rejects_weak_or_mismatched_data():
     request["algorithm"] = "not-a-backend"
     with pytest.raises(ValueError, match="algorithm"):
         validate_request(request, "eu_plug", "hash")
+
+
+def test_batch_protocol_accepts_a_single_valid_instance():
+    mask = np.zeros((4, 4), dtype=np.uint8)
+    mask[1:3, 1:3] = 1
+    request = {"type": "batch_register", "version": 1, "request_id": "batch-one",
+               "observation_id": "obs", "object_id": "eu_plug", "model_sha256": "hash",
+               "rgb": np.zeros((4, 4, 3), dtype=np.uint8),
+               "depth_m": np.ones((4, 4), dtype=np.float32), "K": np.eye(3),
+               "instances": [{"instance_id": "obs:0", "mask": mask}]}
+
+    assert validate_batch_request(request, "eu_plug", "hash") is request
+    with pytest.raises(ValueError, match="at least 1"):
+        validate_batch_request({**request, "instances": []}, "eu_plug", "hash")
 
 
 def test_registry_switches_algorithms_without_holding_both_runtime_instances(tmp_path):
